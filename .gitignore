@@ -1,0 +1,12 @@
+# 运行时产物
+jobs/
+runs/
+logs/
+app_profile/
+__pycache__/
+*.pyc
+*.engine.lock
+*.stop
+
+# 本机快捷方式（用 make_shortcut.py 重新生成）
+*.lnk

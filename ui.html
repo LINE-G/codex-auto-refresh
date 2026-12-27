@@ -1,0 +1,884 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Codex 自动触发</title>
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
+<link rel="icon" type="image/png" sizes="256x256" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<style>
+  :root{
+    --bg:#f4f5fa; --panel:#ffffff; --ink:#1b1f2e; --muted:#6b7280; --line:#e7e9f2;
+    --accent:#4f46e5; --accent-soft:#eef0ff; --accent-ink:#3730a3;
+    --green:#0f8f6f; --green-bg:#e7f7f1;
+    --amber:#b45309; --amber-bg:#fef3e2;
+    --red:#c0392b; --red-bg:#fdecea;
+    --blue:#2563eb; --blue-bg:#e8f0fe;
+    --gray:#5b6472; --gray-bg:#eef0f4;
+    --shadow:0 1px 2px rgba(20,24,40,.04), 0 8px 24px rgba(20,24,40,.05);
+    --radius:14px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:radial-gradient(1200px 500px at 12% -10%, #e9eaff 0%, rgba(233,234,255,0) 60%),
+               radial-gradient(900px 420px at 100% 0%, #e6f7f3 0%, rgba(230,247,243,0) 55%), var(--bg);
+    color:var(--ink);
+    font-family:"Segoe UI","Microsoft YaHei",system-ui,-apple-system,sans-serif;
+    font-size:14px; line-height:1.5; min-height:100vh;
+  }
+  header{
+    position:sticky; top:0; z-index:20;
+    display:flex; align-items:center; gap:18px; flex-wrap:wrap;
+    padding:14px 26px;
+    background:rgba(255,255,255,.82); backdrop-filter:blur(12px);
+    border-bottom:1px solid var(--line);
+  }
+  .brand{display:flex; align-items:center; gap:11px; margin-right:auto}
+  .logo{
+    width:34px; height:34px; border-radius:10px; flex:none;
+    background:linear-gradient(135deg,#5b52f0,#3d8bfd);
+    display:grid; place-items:center; color:#fff; font-weight:700; font-size:15px;
+    box-shadow:0 4px 12px rgba(79,70,229,.35);
+  }
+  .brand h1{font-size:16px; margin:0; font-weight:700; letter-spacing:.2px}
+  .brand .sub{font-size:12px; color:var(--muted); margin-top:1px}
+  .quota{display:flex; align-items:center; gap:16px; flex-wrap:wrap}
+  .qbox{min-width:180px}
+  .qbox .qline{display:flex; justify-content:space-between; align-items:baseline; font-size:12px; color:var(--muted); margin-bottom:5px}
+  .qbox .qline b{color:var(--ink); font-size:12.5px; font-weight:600}
+  .qbar{height:6px; border-radius:99px; background:#e8eaf2; overflow:hidden}
+  .qbar > i{display:block; height:100%; width:0%; border-radius:99px; background:linear-gradient(90deg,#5b52f0,#7c6cff); transition:width .6s ease, background .3s}
+  .qbar.hot > i{background:linear-gradient(90deg,#f59e0b,#ef4444)}
+  .qstatus{font-size:12px; padding:6px 12px; border-radius:99px; background:var(--green-bg); color:var(--green); font-weight:600; white-space:nowrap}
+  .qstatus.off{background:var(--amber-bg); color:var(--amber)}
+
+  main{max-width:1240px; margin:0 auto; padding:22px 24px 48px; display:grid; grid-template-columns:390px minmax(0,1fr); gap:20px; align-items:start}
+  @media (max-width: 1000px){ main{grid-template-columns:1fr} }
+
+  .panel{background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); padding:18px 18px 16px; margin-bottom:18px}
+  .panel h2{font-size:14px; margin:0 0 13px; font-weight:700; display:flex; align-items:center; gap:8px}
+  .step{width:20px; height:20px; border-radius:6px; background:var(--accent-soft); color:var(--accent-ink); font-size:11.5px; font-weight:700; display:grid; place-items:center; flex:none}
+
+  /* ---------- thread list ---------- */
+  .search{position:relative; margin-bottom:10px}
+  .search input{width:100%; padding:9px 12px 9px 32px; border:1px solid var(--line); border-radius:10px; font-size:13px; outline:none; background:#fafbff; color:var(--ink); font-family:inherit}
+  .search input:focus{border-color:#b9bbf5; box-shadow:0 0 0 3px rgba(79,70,229,.10); background:#fff}
+  .search svg{position:absolute; left:10px; top:50%; transform:translateY(-50%); opacity:.45}
+  .thread-list{max-height:calc(100vh - 300px); min-height:360px; overflow:auto; border:1px solid var(--line); border-radius:10px; background:#fcfcfe}
+  .thread-list::-webkit-scrollbar{width:8px}
+  .thread-list::-webkit-scrollbar-thumb{background:#d9dce8; border-radius:8px}
+  .trow{display:flex; gap:10px; padding:10px 12px; border-bottom:1px solid #f0f1f7; cursor:pointer; transition:background .12s}
+  .trow:last-child{border-bottom:none}
+  .trow:hover{background:#f4f5ff}
+  .trow.on{background:#eef0ff}
+  .trow input{margin:3px 0 0; width:15px; height:15px; accent-color:var(--accent); flex:none; cursor:pointer}
+  .tbody{min-width:0; flex:1}
+  .tname{font-size:13px; font-weight:600; color:var(--ink); word-break:break-word; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden}
+  .tmeta{font-size:11.5px; color:var(--muted); margin-top:3px; display:flex; gap:6px; flex-wrap:wrap; align-items:center}
+  .tmeta .tag{background:#eef0f6; padding:1px 6px; border-radius:5px; color:#586070; font-size:10.5px; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .tprev{font-size:11.5px; color:#8a90a0; margin-top:3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  /* ---------- 按任务文件夹分组 ---------- */
+  .grp{border-bottom:1px solid #e9ebf4}
+  .grp:last-child{border-bottom:none}
+  .ghead{display:flex; align-items:center; gap:6px; padding:8px 12px; cursor:pointer; user-select:none; background:#f6f7fd; border-bottom:1px solid #eceef7; position:sticky; top:0; z-index:2; transition:background .12s}
+  .ghead:hover{background:#eef0fc}
+  .ghead .chev{width:13px; height:13px; flex:none; color:#8a90a0; transition:transform .15s; pointer-events:none}
+  .grp.collapsed .ghead .chev{transform:rotate(-90deg)}
+  .ghead .fico{width:16px; height:16px; flex:none; color:#7b83a6; pointer-events:none}
+  .ghead .gname{font-size:12.5px; font-weight:700; color:#343b52; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; pointer-events:none}
+  .ghead .gcount{font-size:11px; color:#8a90a0; flex:none; white-space:nowrap; pointer-events:none}
+  .ghead .gchk{width:15px; height:15px; margin:0 0 0 2px; flex:none; accent-color:var(--accent); cursor:pointer}
+  .gbody .trow{padding-left:24px}
+  .gbody .trow .tmeta{font-size:11px}
+  .list-foot{font-size:11.5px; color:var(--muted); margin-top:9px; display:flex; justify-content:space-between; align-items:center}
+  .linkbtn{background:none; border:none; color:var(--accent); font-size:11.5px; cursor:pointer; padding:0; font-family:inherit}
+  .linkbtn:hover{text-decoration:underline}
+
+  /* ---------- form ---------- */
+  .field{margin-bottom:15px}
+  .field > label{display:block; font-size:12.5px; font-weight:600; color:#3d4354; margin-bottom:6px}
+  textarea.msg{width:100%; resize:vertical; min-height:74px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; font:inherit; font-size:13.5px; background:#fafbff; outline:none; color:var(--ink)}
+  textarea.msg:focus{border-color:#b9bbf5; box-shadow:0 0 0 3px rgba(79,70,229,.10); background:#fff}
+  .hint{font-size:11.5px; color:var(--muted); margin-top:5px}
+  .stepper{display:flex; align-items:center; gap:10px; flex-wrap:wrap}
+  .num{display:inline-flex; align-items:center; border:1px solid var(--line); border-radius:10px; overflow:hidden; background:#fafbff}
+  .num button{width:34px; height:34px; border:none; background:none; font-size:17px; color:#4b5263; cursor:pointer}
+  .num button:hover{background:#eef0ff; color:var(--accent)}
+  .num input{width:52px; height:34px; border:none; border-left:1px solid var(--line); border-right:1px solid var(--line); text-align:center; font:inherit; font-weight:700; font-size:14px; background:#fff; outline:none; color:var(--ink); -moz-appearance:textfield}
+  .num input::-webkit-outer-spin-button,.num input::-webkit-inner-spin-button{-webkit-appearance:none; margin:0}
+  .chips{display:flex; gap:6px}
+  .chip{padding:5px 12px; border-radius:99px; border:1px solid var(--line); background:#fff; font-size:12px; color:#4b5263; cursor:pointer; font-family:inherit; transition:all .12s}
+  .chip:hover{border-color:#b9bbf5; color:var(--accent)}
+  .chip.on{background:var(--accent-soft); border-color:#c7c9f8; color:var(--accent-ink); font-weight:600}
+
+  .sel-list{display:flex; flex-direction:column; gap:8px; margin-top:2px; max-height:230px; overflow:auto}
+  .sel-list::-webkit-scrollbar{width:7px}
+  .sel-list::-webkit-scrollbar-thumb{background:#d9dce8; border-radius:8px}
+  .sel-list .empty{font-size:12px; color:#9aa0b0}
+  .sel-item{border:1px solid var(--line); border-radius:10px; background:#fbfbfe; padding:7px 9px 8px}
+  .sel-row{display:flex; align-items:center; gap:6px; margin-bottom:5px}
+  .sel-name{flex:1; min-width:0; font-size:12.5px; font-weight:600; color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .sel-x{border:none; background:none; color:#8a90a0; cursor:pointer; font-size:15px; line-height:1; padding:0 4px; border-radius:50%; flex:none}
+  .sel-x:hover{color:#c0392b; background:#fdecea}
+  .sel-msg{width:100%; padding:6px 9px; border:1px solid var(--line); border-radius:8px; font:inherit; font-size:12.5px; background:#fff; outline:none; color:var(--ink)}
+  .sel-msg:focus{border-color:#b9bbf5; box-shadow:0 0 0 3px rgba(79,70,229,.10)}
+  .sel-msg::placeholder{color:#a3a9b8}
+
+  .startrow{display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-top:4px}
+  .primary{
+    appearance:none; border:none; cursor:pointer; font-family:inherit;
+    padding:11px 22px; border-radius:11px; font-size:14px; font-weight:700; color:#fff;
+    background:linear-gradient(135deg,#5b52f0,#3d7bfd); box-shadow:0 6px 16px rgba(79,70,229,.28);
+    transition:transform .1s, box-shadow .2s, opacity .2s;
+  }
+  .primary:hover{transform:translateY(-1px); box-shadow:0 8px 20px rgba(79,70,229,.34)}
+  .primary:active{transform:translateY(0)}
+  .primary:disabled{opacity:.45; cursor:not-allowed; transform:none; box-shadow:none}
+  .startrow .note{font-size:11.5px; color:var(--muted)}
+
+  /* ---------- jobs ---------- */
+  .empty-jobs{padding:26px 10px; text-align:center; color:#9aa0b0; font-size:12.5px}
+  .job{border:1px solid var(--line); border-radius:12px; padding:13px 14px 11px; margin-bottom:12px; background:#fcfcfe}
+  .job:last-child{margin-bottom:0}
+  .job-head{display:flex; align-items:center; gap:9px; flex-wrap:wrap}
+  .badge{display:inline-flex; align-items:center; gap:5px; font-size:11.5px; font-weight:700; padding:3px 9px; border-radius:99px; white-space:nowrap}
+  .badge::before{content:""; width:6px; height:6px; border-radius:50%; background:currentColor}
+  .b-run{background:var(--blue-bg); color:var(--blue)}
+  .b-run::before{animation:pulse 1.2s infinite}
+  .b-done{background:var(--green-bg); color:var(--green)}
+  .b-wait{background:var(--amber-bg); color:var(--amber)}
+  .b-err{background:var(--red-bg); color:var(--red)}
+  .b-gray{background:var(--gray-bg); color:var(--gray)}
+  @keyframes pulse{0%,100%{opacity:1} 50%{opacity:.25}}
+  .job-title{font-size:13.5px; font-weight:700}
+  .job-id{font-size:11px; color:#a0a6b5; font-family:Consolas,monospace}
+  .spacer{flex:1}
+  .btn-s{padding:5px 11px; border-radius:8px; border:1px solid var(--line); background:#fff; font-size:12px; color:#4b5263; cursor:pointer; font-family:inherit; transition:all .12s}
+  .btn-s:hover{border-color:#c9cbf7; color:var(--accent)}
+  .btn-s.danger:hover{border-color:#f0b8b2; color:var(--red); background:#fef7f6}
+  .btn-s.accent{border-color:#c7c9f8; color:var(--accent-ink); background:var(--accent-soft)}
+  .btn-s.accent:hover{border-color:#a9acf2; background:#e6e8ff}
+  .btn-s:disabled{opacity:.45; cursor:not-allowed}
+  .netbar{position:fixed; top:0; left:0; right:0; z-index:999; display:none; padding:6px 12px; background:#b3352a; color:#fff; font-size:12.5px; text-align:center; box-shadow:0 2px 10px rgba(0,0,0,.15)}
+  .job-meta{font-size:11.5px; color:var(--muted); margin-top:4px; display:flex; gap:10px; flex-wrap:wrap}
+  .job-meta .sep{opacity:.5}
+  .tbl{margin-top:10px; border:1px solid #eef0f6; border-radius:9px; overflow:hidden; background:#fff}
+  .titem{display:flex; align-items:flex-start; gap:10px; padding:8px 11px; border-bottom:1px solid #f2f3f8}
+  .titem:last-child{border-bottom:none}
+  .titem .nm{flex:1; min-width:0}
+  .titem .nm .n1{font-size:12.5px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .titem .nm .n2{font-size:11.5px; color:var(--muted); margin-top:1px; line-height:1.5}
+  .titem .rt{font-size:11px; color:#8a90a0; white-space:nowrap; padding-top:2px}
+  .titem .ctag{display:inline-block; margin-right:5px; padding:1px 6px; border-radius:5px; background:#eef0f6; color:#586070; font-size:10.5px; max-width:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom}
+  .cd{font-weight:600; color:var(--amber)}
+  .job-events{margin-top:9px; font-size:11.5px; color:var(--muted)}
+  .job-events summary{cursor:pointer; user-select:none; color:#7b8292}
+  .job-events ul{margin:6px 0 0; padding:0 0 0 2px; list-style:none; max-height:150px; overflow:auto}
+  .job-events li{padding:2px 0; display:flex; gap:8px}
+  .job-events li .tm{color:#a3a8b6; font-family:Consolas,monospace; font-size:10.5px; flex:none; padding-top:1px}
+  .job-events li.warn .tx{color:var(--amber)}
+  .job-events li.error .tx{color:var(--red)}
+
+  footer{max-width:1240px; margin:0 auto; padding:0 24px 34px; font-size:11.5px; color:#8f95a5; display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap}
+  footer code{background:#eceef5; padding:1px 6px; border-radius:5px; font-size:11px; color:#5a6170}
+
+  .toast-wrap{position:fixed; left:50%; bottom:28px; transform:translateX(-50%); display:flex; flex-direction:column; gap:8px; z-index:99; align-items:center}
+  .toast{padding:10px 18px; border-radius:11px; background:#242a3b; color:#fff; font-size:13px; box-shadow:0 10px 30px rgba(20,24,40,.25); animation:up .25s ease; max-width:80vw}
+  .toast.err{background:#b3352a}
+  .toast.ok{background:#137a62}
+  @keyframes up{from{opacity:0; transform:translateY(8px)} to{opacity:1; transform:none}}
+</style>
+</head>
+<body>
+<div class="netbar" id="netbar">与本地服务的连接中断，正在自动重试…</div>
+
+<header>
+  <div class="brand">
+    <img class="logo" src="/icon.png" alt="">
+    <div>
+      <h1>Codex 自动触发</h1>
+      <div class="sub">预选对话 · 额度重置后 1 分钟自动发送 · 自动切换代理节点</div>
+    </div>
+  </div>
+  <div class="quota">
+    <div class="qbox">
+      <div class="qline"><span>5 小时窗口</span><b id="q5pct">--%</b></div>
+      <div class="qbar" id="q5bar"><i id="q5fill"></i></div>
+      <div class="qline" style="margin-top:5px; margin-bottom:0"><span id="q5reset">--</span><span class="cd" id="q5cd"></span></div>
+    </div>
+    <div class="qbox" style="min-width:150px">
+      <div class="qline"><span>周额度</span><b id="qwpct">--%</b></div>
+      <div class="qbar" id="qwbar"><i id="qwfill"></i></div>
+      <div class="qline" style="margin-top:5px; margin-bottom:0"><span id="qwreset">--</span><span></span></div>
+    </div>
+    <div class="qstatus" id="qstatus">查询额度中…</div>
+  </div>
+</header>
+
+<main>
+  <!-- 左：选择对话 -->
+  <section class="panel" style="margin-bottom:0">
+    <h2><span class="step">1</span>选择对话<span style="font-weight:500;font-size:11.5px;color:var(--muted);margin-left:auto">按任务文件夹分组</span></h2>
+    <div class="search">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#333" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <input id="search" type="text" placeholder="搜索对话名称 / 内容 / 文件夹…">
+    </div>
+    <div class="thread-list" id="threadList"><div class="empty-jobs">加载中…</div></div>
+    <div class="list-foot">
+      <span id="listInfo">…</span>
+      <span style="display:flex; gap:12px; align-items:center">
+        <button class="linkbtn" id="toggleFold">折叠全部</button>
+        <button class="linkbtn" id="refreshThreads">刷新列表</button>
+      </span>
+    </div>
+  </section>
+
+  <!-- 右：设置 + 任务 -->
+  <section>
+    <div class="panel">
+      <h2><span class="step">2</span>触发设置</h2>
+
+      <div class="field">
+        <label>默认发送内容</label>
+        <textarea class="msg" id="message" placeholder="继续">继续</textarea>
+        <div class="hint">所有选中对话默认发送这条消息（等价于你手动在 Codex 里发消息）；某个对话要发不同内容时，在下面“已选对话”里单独填写。</div>
+      </div>
+
+      <div class="field" style="margin-bottom:14px">
+        <label>达到几次限额触发</label>
+        <div class="stepper">
+          <div class="num">
+            <button type="button" id="trigMinus">−</button>
+            <input id="triggers" type="number" min="1" max="50" value="1">
+            <button type="button" id="trigPlus">+</button>
+          </div>
+          <div class="chips" id="trigChips">
+            <button class="chip" data-v="1">1 次</button>
+            <button class="chip" data-v="2">2 次</button>
+            <button class="chip" data-v="3">3 次</button>
+            <button class="chip" data-v="5">5 次</button>
+          </div>
+        </div>
+        <div class="hint">每到达一次额度重置点（右上角显示的“20:20 重置”）后 <b>1 分钟</b>，立即给每个选中的对话发送一次上面的内容。设 3 就是接下来 3 个额度重置点各发一次，直到次数用完。<br>触发前 5 分钟会自动检测 Codex 连通性：连不上时自动通过 SakuraCat 切换节点，连通后才发送。</div>
+      </div>
+
+      <div class="field" style="margin-top:14px; margin-bottom:14px">
+        <label>已选对话<span style="font-weight:400; font-size:11.5px; color:var(--muted); margin-left:6px">每个对话可单独填内容，留空用上面的默认内容</span></label>
+        <div class="sel-list" id="selList"><div class="empty">还没有选择对话，请在左侧勾选。</div></div>
+      </div>
+
+      <div class="startrow">
+        <button class="primary" id="startBtn" disabled>开始自动触发</button>
+        <span class="note" id="startNote"></span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2><span class="step">3</span>任务<span style="font-weight:400; color:var(--muted); font-size:12px; margin-left:4px">（后台引擎独立运行，关闭本页不影响）</span></h2>
+      <div id="jobs"><div class="empty-jobs">暂无任务</div></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <span>日志与状态：程序目录下的 <code>runs</code> · <code>logs</code> · <code>jobs</code> 子目录</span>
+  <span>再次打开：双击桌面「Codex 自动触发」图标，或 <code>start_panel.bat</code> ｜ <button class="linkbtn" id="shutdownBtn">退出面板服务</button></span>
+</footer>
+
+<div class="toast-wrap" id="toasts"></div>
+
+<script>
+(function(){
+  "use strict";
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  const state = {
+    threads: [],
+    selected: new Map(),   // id -> thread
+    custom: new Map(),     // id -> 该对话单独填写的发送内容（留空则用默认内容）
+    groups: new Map(),     // 文件夹 key -> {key,label,cwd,threads}
+    usage: null,
+    usageOk: false,
+    jobs: [],
+    busy: false,
+  };
+  // 记住折叠起来的文件夹（localStorage）
+  const COLLAPSE_KEY = "atx.collapsedGroups.v1";
+  function loadCollapsed() {
+    try { return new Set(JSON.parse(localStorage.getItem(COLLAPSE_KEY) || "[]")); } catch (e) { return new Set(); }
+  }
+  function saveCollapsed(s) {
+    try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify(Array.from(s))); } catch (e) {}
+  }
+  let collapsedGroups = loadCollapsed();
+
+  // ---------------- 通用
+  function setNet(ok) {
+    const el = document.getElementById("netbar");
+    if (el) el.style.display = ok ? "none" : "block";
+  }
+  async function api(url, opts) {
+    let r;
+    try {
+      r = await fetch(url, Object.assign({headers: {"Content-Type": "application/json"}}, opts || {}));
+    } catch (e) {
+      setNet(false);
+      return {ok: false, error: "本地服务连接失败", net: false};
+    }
+    setNet(true);
+    let data = null;
+    try { data = await r.json(); } catch (e) { data = {ok: false, error: "响应解析失败"}; }
+    if (!r.ok && data && data.ok !== false) data.ok = false;
+    return data;
+  }
+  function toast(msg, type) {
+    const el = document.createElement("div");
+    el.className = "toast " + (type || "");
+    el.textContent = msg;
+    $("#toasts").appendChild(el);
+    setTimeout(() => { el.style.transition = "opacity .3s"; el.style.opacity = "0"; setTimeout(() => el.remove(), 320); }, 3200);
+  }
+  function fmtClock(iso) {
+    if (!iso) return "--";
+    const d = new Date(iso);
+    if (isNaN(d)) return "--";
+    const same = d.toDateString() === new Date().toDateString();
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mm = String(d.getMinutes()).padStart(2, "0");
+    const ss = String(d.getSeconds()).padStart(2, "0");
+    if (same) return hh + ":" + mm + ":" + ss;
+    return (d.getMonth() + 1) + "-" + String(d.getDate()).padStart(2, "0") + " " + hh + ":" + mm;
+  }
+  function fmtRemain(iso) {
+    if (!iso) return "";
+    const t = new Date(iso).getTime();
+    if (isNaN(t)) return "";
+    const ms = t - Date.now();
+    if (ms <= 0) return "即将";
+    const s = Math.floor(ms / 1000);
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+    if (h > 0) return h + " 小时 " + m + " 分后";
+    if (m > 0) return m + " 分 " + sec + " 秒后";
+    return sec + " 秒后";
+  }
+  function tickCountdowns() {
+    document.querySelectorAll("[data-cd]").forEach((el) => {
+      el.textContent = fmtRemain(el.getAttribute("data-cd"));
+    });
+  }
+  setInterval(tickCountdowns, 500);
+
+  // ---------------- 额度
+  async function refreshUsage() {
+    const d = await api("/api/usage");
+    state.usage = d && d.usage ? d.usage : null;
+    state.usageOk = !!(d && d.ok);
+    renderUsage(d);
+  }
+  function renderUsage(d) {
+    const u = state.usage;
+    const st = $("#qstatus");
+    if (!u) {
+      $("#q5pct").textContent = "--%"; $("#qwpct").textContent = "--%";
+      $("#q5fill").style.width = "0%"; $("#qwfill").style.width = "0%";
+      st.textContent = "额度接口暂不可用"; st.className = "qstatus off";
+      return;
+    }
+    const p = Number(u.primary_used_percent || 0);
+    const w = Number(u.secondary_used_percent || 0);
+    $("#q5pct").textContent = p + "%";
+    $("#qwpct").textContent = w + "%";
+    $("#q5fill").style.width = Math.min(100, p) + "%";
+    $("#qwfill").style.width = Math.min(100, w) + "%";
+    $("#q5bar").classList.toggle("hot", p >= 85);
+    $("#qwbar").classList.toggle("hot", w >= 85);
+    $("#q5reset").textContent = u.primary_reset_at ? fmtClock(u.primary_reset_at) + " 重置" : "--";
+    const cd = $("#q5cd");
+    if (u.primary_reset_at) cd.setAttribute("data-cd", u.primary_reset_at); else cd.removeAttribute("data-cd");
+    $("#qwreset").textContent = u.secondary_reset_at ? fmtClock(u.secondary_reset_at) + " 重置" : "--";
+    renderUsageBadge();
+  }
+  function renderUsageBadge() {
+    const u = state.usage, st = $("#qstatus");
+    if (!u) return;
+    const allowed = u.allowed !== false && !u.limit_reached && Number(u.primary_used_percent || 0) < 100;
+    if (allowed) {
+      st.textContent = "额度可用";
+      st.className = "qstatus";
+    } else {
+      st.textContent = "已达上限 · 等待重置";
+      st.className = "qstatus off";
+    }
+  }
+
+  // ---------------- 对话列表
+  async function loadThreads() {
+    $("#threadList").innerHTML = '<div class="empty-jobs">加载中…</div>';
+    const d = await api("/api/threads?limit=300");
+    if (!d || !d.ok) {
+      $("#threadList").innerHTML = '<div class="empty-jobs">加载失败：' + esc(d && d.error || "未知错误") + "</div>";
+      return;
+    }
+    state.threads = d.threads || [];
+    // 清理已不存在的已选项
+    for (const id of Array.from(state.selected.keys())) {
+      if (!state.threads.find((t) => t.id === id)) state.selected.delete(id);
+    }
+    for (const id of Array.from(state.custom.keys())) {
+      if (!state.threads.find((t) => t.id === id)) state.custom.delete(id);
+    }
+    renderThreads();
+    renderSelected();
+  }
+  // 不同路径但文件夹名相同时（如 model_system_qt-main 与 ...\model_system_qt-main\model_system_qt-main），
+  // 自动加长显示路径直到唯一，避免两个同名文件夹让人分不清
+  function assignGroupLabels(groups) {
+    const segs = new Map();
+    for (const g of groups.values()) {
+      const p = (g.cwd || "").replace(/\//g, "\\").replace(/\\+$/, "");
+      const parts = p ? p.split("\\") : [];
+      if (parts.length && /^[A-Za-z]:$/.test(parts[0])) parts.shift(); // 去掉盘符
+      segs.set(g.key, parts.length ? parts : [g.label]);
+    }
+    const labels = new Map();
+    for (const g of groups.values()) {
+      const parts = segs.get(g.key);
+      labels.set(g.key, parts[parts.length - 1] || g.label);
+    }
+    for (let iter = 0; iter < 8; iter++) {
+      const count = new Map();
+      labels.forEach((v) => count.set(v, (count.get(v) || 0) + 1));
+      let changed = false;
+      for (const g of groups.values()) {
+        if (count.get(labels.get(g.key)) > 1) {
+          const n = labels.get(g.key).split(" / ").length;
+          const parts = segs.get(g.key);
+          if (parts.length > n) {
+            labels.set(g.key, parts.slice(-(n + 1)).join(" / "));
+            changed = true;
+          }
+        }
+      }
+      if (!changed) break;
+    }
+    for (const g of groups.values()) g.display = labels.get(g.key) || g.label;
+    return groups;
+  }
+  function renderThreads() {
+    const q = ($("#search").value || "").trim().toLowerCase();
+    const list = state.threads.filter((t) => {
+      if (!q) return true;
+      return (t.name + " " + t.preview + " " + t.cwd + " " + t.id).toLowerCase().includes(q);
+    });
+    // 按任务文件夹（cwd）分组；组的顺序 = 组内最近更新对话的时间（state.threads 本身已按最近更新排序）
+    const groups = new Map();
+    for (const t of list) {
+      const key = (t.cwd || "").toLowerCase();
+      if (!groups.has(key)) groups.set(key, { key, label: t.cwd_short || "无目录", cwd: t.cwd || "", threads: [] });
+      groups.get(key).threads.push(t);
+    }
+    assignGroupLabels(groups);
+    state.groups = groups;
+
+    const box = $("#threadList");
+    if (!list.length) {
+      box.innerHTML = '<div class="empty-jobs">没有匹配的对话</div>';
+    } else {
+      const chev = '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
+      const folder = '<svg class="fico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 10h18"/></svg>';
+      box.innerHTML = Array.from(groups.values()).map((g) => {
+        const total = g.threads.length;
+        const selN = g.threads.filter((t) => state.selected.has(t.id)).length;
+        const collapsed = !q && collapsedGroups.has(g.key);
+        const rows = collapsed ? "" : g.threads.map((t) => {
+          const on = state.selected.has(t.id);
+          return '<label class="trow' + (on ? " on" : "") + '" data-id="' + esc(t.id) + '">' +
+            '<input type="checkbox"' + (on ? " checked" : "") + '>' +
+            '<div class="tbody">' +
+              '<div class="tname">' + esc(t.name) + "</div>" +
+              '<div class="tmeta"><span>' + esc(t.updated_rel) + "</span></div>" +
+              (t.preview ? '<div class="tprev">' + esc(t.preview) + "</div>" : "") +
+            "</div></label>";
+        }).join("");
+        return '<div class="grp' + (collapsed ? " collapsed" : "") + '" data-grp="' + esc(g.key) + '">' +
+          '<div class="ghead" title="' + esc(g.cwd || "未记录目录") + '">' +
+            chev + folder +
+            '<span class="gname">' + esc(g.display || g.label) + '</span>' +
+            '<span class="gcount">' + (selN ? "已选 " + selN + " / " : "") + total + '</span>' +
+            '<input class="gchk" type="checkbox" data-grp-chk="1"' + (selN === total && total > 0 ? " checked" : "") + ' title="全选 / 取消本文件夹下的对话">' +
+          "</div>" +
+          (collapsed ? "" : '<div class="gbody">' + rows + "</div>") +
+        "</div>";
+      }).join("");
+      box.querySelectorAll(".grp").forEach((el) => {
+        const g = groups.get(el.dataset.grp);
+        const chk = el.querySelector(".gchk");
+        if (g && chk) {
+          const selN = g.threads.filter((t) => state.selected.has(t.id)).length;
+          chk.indeterminate = selN > 0 && selN < g.threads.length;
+        }
+      });
+    }
+    $("#listInfo").textContent = "显示 " + list.length + " / 共 " + state.threads.length + " 个对话 · " + groups.size + " 个文件夹";
+    updateFoldLabel();
+  }
+  function updateFoldLabel() {
+    const keys = Array.from(state.groups.keys());
+    const allCollapsed = keys.length > 0 && keys.every((k) => collapsedGroups.has(k));
+    const b = $("#toggleFold");
+    if (b) b.textContent = allCollapsed ? "展开全部" : "折叠全部";
+  }
+  // 只刷新某个文件夹组的标题行（计数 + 勾选态），避免整表重绘
+  function refreshGroupHead(grpEl) {
+    if (!grpEl) return;
+    const g = state.groups.get(grpEl.dataset.grp);
+    if (!g) return;
+    const selN = g.threads.filter((t) => state.selected.has(t.id)).length;
+    const chk = grpEl.querySelector(".gchk");
+    if (chk) {
+      chk.checked = selN === g.threads.length && g.threads.length > 0;
+      chk.indeterminate = selN > 0 && selN < g.threads.length;
+    }
+    const cnt = grpEl.querySelector(".gcount");
+    if (cnt) cnt.textContent = (selN ? "已选 " + selN + " / " : "") + g.threads.length;
+  }
+  function defaultMsg() {
+    return ($("#message").value || "").trim() || "继续";
+  }
+  function renderSelected() {
+    const box = $("#selList");
+    const arr = Array.from(state.selected.values());
+    if (!arr.length) {
+      box.innerHTML = '<div class="empty">还没有选择对话，请在左侧勾选。</div>';
+    } else {
+      const def = defaultMsg();
+      box.innerHTML = arr.map((t) => {
+        const v = state.custom.get(t.id) || "";
+        return '<div class="sel-item" data-id="' + esc(t.id) + '">' +
+          '<div class="sel-row"><span class="sel-name" title="' + esc(t.cwd) + '">' + esc(t.name) + '</span>' +
+          '<button type="button" class="sel-x" data-rm="' + esc(t.id) + '" title="移除该对话">×</button></div>' +
+          '<input class="sel-msg" type="text" data-msg="' + esc(t.id) + '" value="' + esc(v) + '" ' +
+          'placeholder="留空则发送默认内容：' + esc(def) + '" maxlength="4000">' +
+        '</div>';
+      }).join("");
+    }
+    updateStartBtn();
+  }
+  function updateStartBtn() {
+    const n = state.selected.size;
+    const k = clampTriggers(parseInt($("#triggers").value, 10) || 1);
+    const btn = $("#startBtn");
+    btn.disabled = n === 0 || state.busy;
+    btn.textContent = "开始自动触发";
+    const customN = Array.from(state.selected.keys()).filter((id) => (state.custom.get(id) || "").trim()).length;
+    $("#startNote").textContent = n === 0
+      ? "请先在左侧勾选至少一个对话"
+      : "将对 " + n + " 个对话：每到达一次额度重置点后 1 分钟自动发送，共 " + k + " 次" +
+        (customN ? "（其中 " + customN + " 个使用单独内容）" : "");
+  }
+  function clampTriggers(v) {
+    if (isNaN(v) || v < 1) v = 1;
+    if (v > 50) v = 50;
+    return v;
+  }
+  function setTriggers(v) {
+    v = clampTriggers(v);
+    $("#triggers").value = v;
+    document.querySelectorAll("#trigChips .chip").forEach((c) => c.classList.toggle("on", parseInt(c.dataset.v, 10) === v));
+    updateStartBtn();
+  }
+
+  // ---------------- 事件绑定
+  $("#search").addEventListener("input", renderThreads);
+  $("#refreshThreads").addEventListener("click", loadThreads);
+  $("#toggleFold").addEventListener("click", () => {
+    const keys = Array.from(state.groups.keys());
+    if (!keys.length) return;
+    const allCollapsed = keys.every((k) => collapsedGroups.has(k));
+    if (allCollapsed) keys.forEach((k) => collapsedGroups.delete(k));
+    else keys.forEach((k) => collapsedGroups.add(k));
+    saveCollapsed(collapsedGroups);
+    renderThreads();
+  });
+  $("#threadList").addEventListener("click", (e) => {
+    const head = e.target.closest(".ghead");
+    if (!head) return;
+    if (e.target.closest(".gchk")) return;           // 勾选整组由 change 处理
+    if (($("#search").value || "").trim()) return;    // 搜索时强制展开，不响应折叠
+    const grp = head.closest(".grp");
+    if (!grp) return;
+    const key = grp.dataset.grp;
+    if (collapsedGroups.has(key)) collapsedGroups.delete(key);
+    else collapsedGroups.add(key);
+    saveCollapsed(collapsedGroups);
+    renderThreads();
+  });
+  $("#threadList").addEventListener("change", (e) => {
+    const gchk = e.target.closest(".gchk");
+    if (gchk) {
+      const grp = gchk.closest(".grp");
+      const g = grp && state.groups.get(grp.dataset.grp);
+      if (!g) return;
+      if (gchk.checked) g.threads.forEach((t) => state.selected.set(t.id, t));
+      else g.threads.forEach((t) => state.selected.delete(t.id));
+      renderSelected();
+      renderThreads();
+      return;
+    }
+    const row = e.target.closest(".trow");
+    if (!row) return;
+    const id = row.dataset.id;
+    if (e.target.checked) {
+      const t = state.threads.find((x) => x.id === id);
+      if (t) state.selected.set(id, t);
+      row.classList.add("on");
+    } else {
+      state.selected.delete(id);
+      row.classList.remove("on");
+    }
+    refreshGroupHead(row.closest(".grp"));
+    renderSelected();
+  });
+  $("#selList").addEventListener("click", (e) => {
+    const rm = e.target.closest("[data-rm]");
+    if (!rm) return;
+    state.selected.delete(rm.dataset.rm);
+    state.custom.delete(rm.dataset.rm);
+    renderSelected();
+    renderThreads();
+  });
+  $("#selList").addEventListener("input", (e) => {
+    const inp = e.target.closest(".sel-msg");
+    if (!inp) return;
+    const id = inp.dataset.msg;
+    const v = inp.value;
+    if (v.trim()) state.custom.set(id, v);
+    else state.custom.delete(id);
+    updateStartBtn();
+  });
+  $("#message").addEventListener("input", () => {
+    // 只更新“留空则发送默认内容：xxx”的提示，不重建列表，避免打断正在输入的内容
+    const def = defaultMsg();
+    document.querySelectorAll("#selList .sel-msg").forEach((el) => {
+      el.placeholder = "留空则发送默认内容：" + def;
+    });
+  });
+  $("#trigMinus").addEventListener("click", () => setTriggers((parseInt($("#triggers").value, 10) || 1) - 1));
+  $("#trigPlus").addEventListener("click", () => setTriggers((parseInt($("#triggers").value, 10) || 1) + 1));
+  $("#triggers").addEventListener("input", () => setTriggers(parseInt($("#triggers").value, 10) || 1));
+  $("#trigChips").addEventListener("click", (e) => {
+    const c = e.target.closest(".chip");
+    if (c) setTriggers(parseInt(c.dataset.v, 10));
+  });
+  $("#startBtn").addEventListener("click", startJob);
+
+  async function startJob() {
+    if (state.busy) return;
+    const n = state.selected.size;
+    if (!n) { toast("请先勾选对话", "err"); return; }
+    const message = ($("#message").value || "").trim() || "继续";
+    const triggers = clampTriggers(parseInt($("#triggers").value, 10) || 1);
+    const payload = {
+      message,
+      triggers,
+      // 固定规则：每一轮都在额度重置点后 1 分钟（+60 秒）发送，不再提供模式选择
+      mode: "reset",
+      wait_first_reset: true,
+      threads: Array.from(state.selected.keys()).map((id) => {
+        const p = (state.custom.get(id) || "").trim();
+        return p ? {id, prompt: p} : {id};
+      }),
+    };
+    state.busy = true; updateStartBtn();
+    try {
+      const d = await api("/api/jobs", {method: "POST", body: JSON.stringify(payload)});
+      if (!d || !d.ok) {
+        toast("启动失败：" + (d && d.error || "未知错误"), "err");
+        return;
+      }
+      toast("已启动：" + n + " 个对话 × " + triggers + " 次", "ok");
+      state.selected.clear();
+      state.custom.clear();
+      renderSelected(); renderThreads();
+      await refreshJobs(true);
+    } finally {
+      state.busy = false; updateStartBtn();
+    }
+  }
+
+  // ---------------- 任务列表
+  const jobHtmlCache = new Map();
+  async function refreshJobs(force) {
+    const d = await api("/api/jobs");
+    if (!d || !d.ok) return;
+    state.jobs = d.jobs || [];
+    renderJobs(!!force);
+  }
+  function jobBadge(j) {
+    if (j.status === "active") {
+      if (j.stop_requested) return '<span class="badge b-wait">正在停止…</span>';
+      if (j.engine_alive) return '<span class="badge b-run">运行中</span>';
+      if (!j.engine_pid) return '<span class="badge b-wait">启动中…</span>';
+      return '<span class="badge b-err">引擎已退出</span>';
+    }
+    if (j.status === "done") {
+      return j.has_error
+        ? '<span class="badge b-wait">已结束（含异常）</span>'
+        : '<span class="badge b-done">已完成</span>';
+    }
+    if (j.status === "stopped") return '<span class="badge b-gray">已停止</span>';
+    return '<span class="badge b-err">异常</span>';
+  }
+  function threadBadge(t, N) {
+    const s = t.status;
+    if (s === "running") return '<span class="badge b-run">运行中</span>';
+    if (s === "done") return '<span class="badge b-done">已完成</span>';
+    if (s === "done_limited") return '<span class="badge b-wait">已触发完 ' + N + ' 次（撞限）</span>';
+    if (s === "error") return '<span class="badge b-err">异常</span>';
+    if (s === "stopped") return '<span class="badge b-gray">已停止</span>';
+    if (s === "waiting_net") return '<span class="badge b-wait">等待网络</span>';
+    if (s === "waiting_reset" || s === "waiting_quota" || s === "waiting") return '<span class="badge b-wait">等待触发</span>';
+    return '<span class="badge b-gray">' + esc(s) + "</span>";
+  }
+  function threadHtml(t, N, defMsg) {
+    const cd = t.target_at && (t.status === "waiting_reset" || t.status === "waiting_quota")
+      ? ' <span class="cd" data-cd="' + esc(t.target_at) + '"></span>' : "";
+    const roundTxt = t.rounds_sent ? ("第 " + Math.min(t.rounds_sent, N) + "/" + N + " 次") : ("共 " + N + " 次");
+    const p = (t.prompt || "").trim();
+    const ctag = (p && defMsg && p !== defMsg)
+      ? '<span class="ctag" title="该对话单独内容：' + esc(p) + '">内容：' + esc(p.length > 16 ? p.slice(0, 16) + "…" : p) + "</span>" : "";
+    return '<div class="titem">' +
+      '<div class="nm"><div class="n1">' + esc(t.short || t.name) + '</div>' +
+      '<div class="n2">' + ctag + esc(t.detail || "") + cd + '</div></div>' +
+      '<div class="rt">' + esc(roundTxt) + "</div>" +
+      threadBadge(t, N) + "</div>";
+  }
+  function jobHtml(j) {
+    const c = j.config || {};
+    const N = c.triggers || 1;
+    const tids = Object.keys(j.threads || {});
+    const modeTxt = c.mode === "asap" ? "额度可用即触发（旧任务）" : "每次额度重置后 1 分钟触发";
+    const msgShort = (c.message || "").length > 22 ? c.message.slice(0, 22) + "…" : (c.message || "");
+    const alive = j.engine_alive;
+    let actions = "";
+    if (j.status === "active") {
+      if (alive) {
+        if (!j.stop_requested) {
+          actions += '<button class="btn-s danger" data-act="stop" data-id="' + esc(j.id) + '">停止</button>';
+        }
+      } else if (!j.engine_starting) {
+        // 引擎意外退出：可恢复继续、可停止、可清除
+        if (!j.stop_requested) {
+          actions += '<button class="btn-s accent" data-act="resume" data-id="' + esc(j.id) + '">恢复引擎</button>';
+          actions += '<button class="btn-s danger" data-act="stop" data-id="' + esc(j.id) + '">停止</button>';
+        }
+        actions += '<button class="btn-s" data-act="delete" data-id="' + esc(j.id) + '">清除记录</button>';
+      }
+    } else {
+      actions += '<button class="btn-s" data-act="delete" data-id="' + esc(j.id) + '">清除记录</button>';
+    }
+    const events = (j.events || []).slice(-40).reverse().map((ev) =>
+      '<li class="' + esc(ev.level || "info") + '"><span class="tm">' + esc(fmtClock(ev.at)) + '</span><span class="tx">' + esc(ev.text) + "</span></li>"
+    ).join("");
+    const created = fmtClock(j.created_at);
+    const net = j.net || {};
+    let netTxt = "";
+    if (j.status === "active" && net.for_target) {
+      const nodeTxt = net.node ? (net.node.length > 24 ? net.node.slice(0, 24) + "…" : net.node) : "";
+      if (net.ok) {
+        netTxt = '<span class="sep">·</span><span title="' + esc(net.detail || "") + '">网络预检：已连通' + (nodeTxt ? "（" + esc(nodeTxt) + "）" : "") + "</span>";
+      } else {
+        const tried = net.attempts ? "（已切换 " + net.attempts + " 个节点）" : "";
+        netTxt = '<span class="sep">·</span><span title="' + esc(net.detail || "") + '">网络预检：' + esc(net.msg || "检测中") + tried + "</span>";
+      }
+    }
+    return '<div class="job" data-job="' + esc(j.id) + '">' +
+      '<div class="job-head">' + jobBadge(j) +
+        '<span class="job-title">每轮发送「' + esc(msgShort) + '」</span>' +
+        '<span class="job-id">' + esc(j.id) + "</span>" +
+        '<div class="spacer"></div>' + actions +
+      "</div>" +
+      '<div class="job-meta"><span>达到 <b>' + N + " 次</b>限额触发</span><span class=\"sep\">·</span><span>" + modeTxt +
+        '</span><span class="sep">·</span><span>' + tids.length + " 个对话</span><span class=\"sep\">·</span><span>创建于 " + esc(created) + "</span>" +
+        netTxt +
+        (j.status === "active" && j.next_wake_at ? '<span class="sep">·</span><span>下次动作 <span class="cd" data-cd="' + esc(j.next_wake_at) + '"></span></span>' : "") +
+      "</div>" +
+      '<div class="tbl">' + tids.map((id) => threadHtml(j.threads[id], N, c.message)).join("") + "</div>" +
+      (events ? '<details class="job-events"><summary>事件记录（' + (j.events || []).length + '）</summary><ul>' + events + "</ul></details>" : "") +
+    "</div>";
+  }
+  function renderJobs(force) {
+    const box = $("#jobs");
+    if (!state.jobs.length) {
+      box.innerHTML = '<div class="empty-jobs">暂无任务</div>';
+      jobHtmlCache.clear();
+      return;
+    }
+    // 移除不存在的 job 节点
+    const ids = new Set(state.jobs.map((j) => j.id));
+    Array.from(box.children).forEach((ch) => {
+      const id = ch.dataset.job;
+      if (id && !ids.has(id)) { ch.remove(); jobHtmlCache.delete(id); }
+    });
+    if (box.querySelector(".empty-jobs")) box.innerHTML = "";
+    for (const j of state.jobs) {
+      const html = jobHtml(j);
+      if (force || jobHtmlCache.get(j.id) !== html || !box.querySelector('[data-job="' + j.id + '"]')) {
+        const tpl = document.createElement("div");
+        tpl.innerHTML = html;
+        const node = tpl.firstElementChild;
+        const old = box.querySelector('[data-job="' + j.id + '"]');
+        if (old) {
+          const oldD = old.querySelector("details.job-events");
+          const newD = node.querySelector("details.job-events");
+          if (oldD && newD && oldD.open) newD.open = true;
+          old.replaceWith(node);
+        } else {
+          box.appendChild(node);
+        }
+        jobHtmlCache.set(j.id, html);
+      }
+    }
+    tickCountdowns();
+  }
+  $("#jobs").addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-act]");
+    if (!btn) return;
+    const id = btn.dataset.id, act = btn.dataset.act;
+    btn.disabled = true;
+    if (act === "stop") {
+      const d = await api("/api/jobs/" + encodeURIComponent(id) + "/stop", {method: "POST", body: "{}"});
+      if (d && d.ok) toast("已请求停止，引擎会在几秒内停下（已启动的 Codex 任务不会被终止）", "ok");
+      else toast("停止失败：" + (d && d.error || "未知错误"), "err");
+    } else if (act === "resume") {
+      const d = await api("/api/jobs/" + encodeURIComponent(id) + "/resume", {method: "POST", body: "{}"});
+      if (d && d.ok) toast(d.already ? "引擎仍在运行，无需恢复" : "已恢复引擎，将按原状态继续等待/触发", "ok");
+      else toast("恢复失败：" + (d && d.error || "未知错误"), "err");
+    } else if (act === "delete") {
+      const d = await api("/api/jobs/" + encodeURIComponent(id) + "/delete", {method: "POST", body: "{}"});
+      if (d && d.ok) toast("已清除记录", "ok");
+      else toast("清除失败：" + (d && d.error || "未知错误"), "err");
+    }
+    refreshJobs(true);
+  });
+
+  $("#shutdownBtn").addEventListener("click", async () => {
+    if (!confirm("退出面板服务？\n\n后台已启动的自动触发引擎不受影响，会继续运行；下次双击桌面「Codex 自动触发」图标可重新打开面板。")) return;
+    try { await api("/api/shutdown", {method: "POST", body: "{}"}); } catch (e) {}
+    document.body.innerHTML = '<div style="padding:60px; text-align:center; color:#6b7280; font-family:Microsoft YaHei">面板服务已退出。后台触发引擎仍在运行；可关闭本页面。</div>';
+  });
+
+  // ---------------- 启动
+  setTriggers(1);
+  loadThreads();
+  refreshUsage();
+  refreshJobs(true);
+  setInterval(refreshUsage, 5000);
+  setInterval(() => refreshJobs(false), 2000);
+})();
+</script>
+</body>
+</html>
