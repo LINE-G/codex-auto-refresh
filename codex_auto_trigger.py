@@ -85,7 +85,7 @@ NET_FRESH_S = 45           # 触发时：最近 45 秒内检测通过就直接�
 NET_RETRY_SLEEP_S = 4      # 预检未通过/等待网络时的轮询间隔
 NET_CHECK_TIMEOUT_S = 4.5  # 单次连通性检测超时
 NET_CHECK_ATTEMPTS = 2     # 单次判定连续失败次数
-NET_GIVE_UP_S = 1800       # 过点后最多持续切换节点 30 分钟，仍不通则标记异常
+# 说明：网络不通时不设放弃时间——持续检测并只在日本节点间循环切换，直到 Codex 连通才发送；要中止请手动点“停止”
 CREATE_LOCK = threading.Lock()   # 串行化“冲突检查 + 建任务 + 起引擎”，防止并发双击/AI 并发请求建出重复任务
 
 LIMIT_MARKERS = (
@@ -486,20 +486,15 @@ def mihomo_selector(port):
     return None, None, []
 
 
-def _country_of(name):
-    i = (name or "").find("|")
-    return name[:i] if i > 0 else (name or "")[:2]
+def is_japan_node(name):
+    """只有日本节点允许被自动切换选中。"""
+    n = name or ""
+    return ("日本" in n) or ("🇯🇵" in n)
 
 
 def order_node_candidates(nodes, current):
-    """优先同地区的其他节点，其次其它节点；排除当前节点。"""
-    cur_flag = _country_of(current or "")
-    same, other = [], []
-    for n in nodes:
-        if n == current:
-            continue
-        (same if cur_flag and _country_of(n) == cur_flag else other).append(n)
-    return same + other
+    """可切换节点：仅日本节点（排除当前节点），按列表顺序逐个尝试。"""
+    return [n for n in nodes if n != current and is_japan_node(n)]
 
 
 def mihomo_switch(port, group, name):
@@ -566,29 +561,29 @@ def precheck_step(job, target, now=None, at_fire=False):
         return net
     tried = list(net.get("tried") or [])
     order = order_node_candidates(nodes, cur)
+    if not order:
+        net["msg"] = "没有可用的日本节点可切换"
+        _net_event(job, net, "warn", "触发前预检：Codex 不通（%s），且没有可切换的日本节点（只在日本节点中切换）" % detail)
+        return net
     nxt = None
     for n in order:
         if n not in tried:
             nxt = n
             break
     if nxt is None:
-        # 全部节点都试过一轮：清空重来（仍然从非当前节点开始）
+        # 日本节点都试过一轮：清空重来，持续检测切换直到连通
         tried = []
-        nxt = order[0] if order else None
-    if not nxt:
-        net["msg"] = "没有可切换的备用节点"
-        _net_event(job, net, "warn", "触发前预检：Codex 不通（%s），没有可切换的备用节点" % detail)
-        return net
+        nxt = order[0]
     if not mihomo_switch(port, gname, nxt):
         net["msg"] = "切换节点失败（%s）" % nxt
-        _net_event(job, net, "warn", "触发前预检：Codex 不通（%s），切换节点「%s」失败" % (detail, nxt))
+        _net_event(job, net, "warn", "触发前预检：Codex 不通（%s），切换日本节点「%s」失败，稍后重试" % (detail, nxt))
         return net
     tried.append(nxt)
     net["tried"] = tried
     net["attempts"] = int(net.get("attempts") or 0) + 1
     net["node"] = nxt
-    net["msg"] = "已切换到「%s」，复测中" % nxt
-    _net_event(job, net, "warn", "触发前预检：Codex 不通（%s），当前节点「%s」→ 已切换到「%s」，复测中" % (
+    net["msg"] = "已切换到日本节点「%s」，复测中" % nxt
+    _net_event(job, net, "warn", "触发前预检：Codex 不通（%s），当前节点「%s」→ 已切换到日本节点「%s」，复测中" % (
         detail, cur or "?", nxt), force=True)
     time.sleep(0.6)
     ok2, detail2 = check_codex_net()
@@ -596,10 +591,10 @@ def precheck_step(job, target, now=None, at_fire=False):
     net["detail"] = detail2
     net["ok"] = ok2
     if ok2:
-        net["msg"] = "已连通（节点：%s）" % nxt
-        _net_event(job, net, "info", "触发前预检：切换到「%s」后 Codex 已连通（%s）" % (nxt, detail2), force=True)
+        net["msg"] = "已连通（日本节点：%s）" % nxt
+        _net_event(job, net, "info", "触发前预检：切换到日本节点「%s」后 Codex 已连通（%s）" % (nxt, detail2), force=True)
     else:
-        net["msg"] = "节点「%s」仍不通，继续切换" % nxt
+        net["msg"] = "日本节点「%s」仍不通，继续切换" % nxt
     return net
 
 
@@ -1227,19 +1222,10 @@ def _engine_main(job_id):
                     if net.get("ok"):
                         if fire_thread(job, tid):
                             changed = True
-                    elif now2 - tgt > NET_GIVE_UP_S:
-                        t["status"] = "error"
-                        t["detail"] = "触发前预检：持续 %d 分钟仍无法连通 Codex（已尝试切换 %d 个节点；%s）" % (
-                            NET_GIVE_UP_S // 60, int(net.get("attempts") or 0), net.get("detail") or "")
-                        t["target_at"] = None
-                        t["target_epoch"] = None
-                        t["target_kind"] = None
-                        add_event(job, "error", "%s 触发前预检失败：无法连通 Codex，已停止等待（请检查 SakuraCat / 网络后重试）" % t["short"])
-                        changed = True
                     else:
-                        # 网络未就绪：不发送、也不推到下一轮重置，几秒后继续检测/切换节点
+                        # 网络未就绪：不发送、也不推到下一轮重置；持续检测并在日本节点间循环切换，直到连通才发
                         t["status"] = "waiting_net"
-                        t["detail"] = "触发前检测：Codex 暂不可达（%s），正在自动切换 SakuraCat 节点重试…" % (
+                        t["detail"] = "触发前检测：Codex 暂不可达（%s），正在仅在日本节点中自动切换并持续检测，连通后才发送…" % (
                             net.get("msg") or net.get("detail") or "")
                         t["target_at"] = None
                         retry_at = now2 + NET_RETRY_SLEEP_S
