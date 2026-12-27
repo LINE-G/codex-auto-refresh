@@ -9,7 +9,7 @@
 1. 安装 Python 3.9+（只用标准库，无需 pip 安装任何依赖）。
 2. 在本目录执行（仓库已包含 `icon.ico` / `icon.png`，不包含本机 `.lnk` 快捷方式）：
    - `python make_shortcut.py` → 在桌面和本目录创建「Codex 自动触发」快捷方式
-   - 需要换图标时：改 `make_icon.py` 再 `python make_icon.py` 重新生成
+   - 换头像/图标：把新图裁成正方形存为 `avatar_src.png` → `python make_icon.py` 重新生成 `icon.ico` / `icon.png` → 再 `python make_shortcut.py` 刷新快捷方式
 3. 双击桌面「Codex 自动触发」图标即可；老方式可双击 `start_panel.bat` 用浏览器打开。
 4. 需要本机已安装并登录 Codex 桌面端（`~/.codex/auth.json`）；用 SakuraCat 等 Mihomo 内核代理时，触发前的连通性检测会自动发现其控制端口并切换节点。
 
@@ -79,8 +79,9 @@
 | `desktop.py` | 桌面外壳：单实例、在进程内起服务、用 Chrome/Edge 的 `--app` 模式开独立窗口、管窗口生命周期。**改窗口大小/浏览器参数在这里** |
 | `codex_auto_trigger.py` | 后台引擎 + 本地 HTTP 服务（仅用 Python 标准库）。**改额度查询、调度规则、发送参数、接口在这里** |
 | `ui.html` | 界面：样式、按文件夹分组列表、表单、任务卡片全部在这一个文件里（改完刷新/重开窗口即生效） |
-| `icon.ico` / `icon.png` | 快捷方式、任务栏、页面用的图标 |
-| `make_icon.py` | 重新生成图标（纯标准库画图：改配色/形状参数后 `python make_icon.py`） |
+| `icon.ico` / `icon.png` | 应用图标：桌面快捷方式、任务栏窗口、页面页头与 favicon |
+| `avatar_src.png` | 头像源图（正方形 PNG）。`make_icon.py` 从它生成上面两个图标文件 |
+| `make_icon.py` | 重新生成图标（纯标准库，无需 Pillow：读 PNG → 面积缩放 → 圆角 → 写多尺寸 ico/png；**换头像就替换 `avatar_src.png` 后运行它**） |
 | `make_shortcut.py` | 重建桌面与目录里的「Codex 自动触发」快捷方式（搬家后运行一次即可） |
 | `Codex 自动触发.lnk` | 本目录里的启动快捷方式（与桌面上的相同） |
 | `start_panel.bat` | 老方式：浏览器打开网页版控制台 |
