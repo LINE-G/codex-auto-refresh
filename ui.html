@@ -740,11 +740,12 @@
     if (s === "error") return '<span class="badge b-err">异常</span>';
     if (s === "stopped") return '<span class="badge b-gray">已停止</span>';
     if (s === "waiting_net") return '<span class="badge b-wait">等待网络</span>';
+    if (s === "waiting_busy") return '<span class="badge b-wait">对话被占用·等待重试</span>';
     if (s === "waiting_reset" || s === "waiting_quota" || s === "waiting") return '<span class="badge b-wait">等待触发</span>';
     return '<span class="badge b-gray">' + esc(s) + "</span>";
   }
   function threadHtml(t, N, defMsg) {
-    const cd = t.target_at && (t.status === "waiting_reset" || t.status === "waiting_quota")
+    const cd = t.target_at && (t.status === "waiting_reset" || t.status === "waiting_quota" || t.status === "waiting_busy")
       ? ' <span class="cd" data-cd="' + esc(t.target_at) + '"></span>' : "";
     const roundTxt = t.rounds_sent ? ("第 " + Math.min(t.rounds_sent, N) + "/" + N + " 次") : ("共 " + N + " 次");
     const p = (t.prompt || "").trim();

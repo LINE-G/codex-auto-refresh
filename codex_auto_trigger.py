@@ -85,6 +85,7 @@ NET_FRESH_S = 45           # 触发时：最近 45 秒内检测通过就直接�
 NET_RETRY_SLEEP_S = 4      # 预检未通过/等待网络时的轮询间隔
 NET_CHECK_TIMEOUT_S = 4.5  # 单次连通性检测超时
 NET_CHECK_ATTEMPTS = 2     # 单次判定连续失败次数
+BUSY_RETRY_S = 45          # 对话被其它 Codex 进程占用（桌面端在跑）时，多久后重试
 # 说明：网络不通时不设放弃时间——持续检测并只在日本节点间循环切换，直到 Codex 连通才发送；要中止请手动点“停止”
 CREATE_LOCK = threading.Lock()   # 串行化“冲突检查 + 建任务 + 起引擎”，防止并发双击/AI 并发请求建出重复任务
 
@@ -697,6 +698,11 @@ def classify_log(log_p, err_p):
     """
     txt = read_text(log_p) + "\n" + read_text(err_p)
     norm = txt.lower().replace(" ", "")
+    # 同一个对话同一时刻只允许一个 Codex 进程写入：桌面端正在跑这个对话时，
+    # CLI resume 会被核心直接拒绝（thread-store conflict / already has an active writer）。
+    # 这不是真正的失败，等占用结束重试即可，不能当“异常”把任务停掉。
+    if ("alreadyhasanactivewriter" in norm) or ("thread-storeconflict" in norm):
+        return "busy", "对话正被其它 Codex 进程占用（thread-store conflict / already has an active writer，通常是 Codex 桌面端正在运行该对话）"
     pos_c = norm.rfind('"turn.completed"')
     pos_l = -1
     for m in LIMIT_MARKERS:
@@ -746,6 +752,20 @@ def decide_thread(t, cfg, usage, now_epoch):
         return {"action": "terminal", "status": "done",
                 "detail": "已完成，共触发 %d 次" % t.get("rounds_sent")}
 
+    # 上一轮没发出去：对话被其它 Codex 进程占用（通常是 Codex 桌面端正在手动运行该对话）。
+    # 不消耗触发次数，也不依赖额度接口；每隔 BUSY_RETRY_S 秒重试，直到成功发出。
+    if t.get("last_exit") == "busy":
+        b_tgt = t.get("target_epoch")
+        b_kind = t.get("target_kind")
+        if b_kind == "busy" and b_tgt:
+            if now_epoch >= b_tgt:
+                return {"action": "fire"}
+            return {"action": "wait", "target": b_tgt, "target_kind": "busy",
+                    "detail": "对话正被其它 Codex 进程占用，%s 自动重试发送（第 %s 次）" % (
+                        fmt_hms(b_tgt), int(t.get("busy_retries") or 0) + 1)}
+        return {"action": "wait", "target": now_epoch + BUSY_RETRY_S, "target_kind": "busy",
+                "detail": "对话正被其它 Codex 进程占用（如桌面端正在运行该对话），%d 秒后自动重试（不消耗触发次数）" % BUSY_RETRY_S}
+
     # ---------- 还没到触发次数
     tgt = t.get("target_epoch")
     kind = t.get("target_kind")
@@ -779,6 +799,10 @@ def decide_thread(t, cfg, usage, now_epoch):
 
     # 接口说不可用，但没有任何窗口满 -> 临时抖动/限流，短间隔重试而不是死等重置
     if qstate == "unknown":
+        if scheduled and now_epoch < tgt - 2:
+            # 已排定未来触发时刻：保留它，避免被 now+12 的临时等待覆盖后丢失/抖动
+            return {"action": "wait", "target": tgt, "target_kind": kind,
+                    "detail": "额度接口临时不可用（未到上限），仍按 %s 触发" % fmt_hms(tgt)}
         return {"action": "wait", "target": now_epoch + 12, "target_kind": "retry",
                 "detail": "额度接口暂不可用（未到上限，疑似临时限制），12 秒后重试"}
 
@@ -1184,10 +1208,16 @@ def _engine_main(job_id):
                     t["finished_at"] = ts()
                     t["last_exit"] = outcome
                     t["last_detail"] = detail
+                    if outcome == "busy":
+                        # 对话被其它 Codex 进程占用（桌面端正在跑）：消息没发出去，不算一次触发
+                        t["rounds_sent"] = max(0, int(t.get("rounds_sent") or 0) - 1)
+                        t["busy_retries"] = int(t.get("busy_retries") or 0) + 1
                     lvl = "info" if outcome == "completed" else "warn"
                     add_event(job, lvl, "%s 第 %s 轮结束：%s" % (
                         t["short"], t.get("round"),
-                        {"completed": "正常完成", "limited": "撞到额度上限", "error": "异常（非额度原因）"}.get(outcome, outcome)))
+                        {"completed": "正常完成", "limited": "撞到额度上限",
+                         "busy": "对话被其它 Codex 进程占用（桌面端正在运行？消息未发出，不消耗次数，稍后自动重试）",
+                         "error": "异常（非额度原因）"}.get(outcome, outcome)))
                     changed = True
 
             # ---------- 查询额度
@@ -1250,7 +1280,9 @@ def _engine_main(job_id):
                 t["target_kind"] = kind
                 t["target_at"] = epoch_to_iso(tgt) if tgt else None
                 t["detail"] = res.get("detail") or "等待中"
-                new_status = "waiting_reset" if kind in ("window", "reset", "retry") else "waiting_quota"
+                new_status = ("waiting_busy" if kind == "busy"
+                              else "waiting_reset" if kind in ("window", "reset", "retry")
+                              else "waiting_quota")
                 if t.get("status") != new_status:
                     changed = True
                 t["status"] = new_status
