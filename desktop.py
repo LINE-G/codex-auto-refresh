@@ -180,6 +180,19 @@ def find_existing_server(port):
     return None
 
 
+def _engine_watchdog():
+    """每 45 秒检查一次：有任何“状态 active 但引擎已不在”的任务就自动拉起引擎（进程崩溃自愈）。"""
+    import codex_auto_trigger as cat
+    while True:
+        time.sleep(45)
+        try:
+            resumed = cat.auto_resume_orphans()
+            if resumed:
+                log("看门狗：自动恢复引擎 %s" % ", ".join(resumed))
+        except Exception as e:
+            log("看门狗异常：%r" % (e,))
+
+
 def start_server(port):
     """没有服务在跑时，在本进程里起一个（后台线程）。返回 (httpd, thread, bound_port, resumed)。"""
     import codex_auto_trigger as cat
@@ -196,6 +209,7 @@ def start_server(port):
     if httpd is None:
         return None, None, None, []
     resumed = cat.auto_resume_orphans()
+    threading.Thread(target=_engine_watchdog, daemon=True).start()
     t = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.3}, daemon=True)
     t.start()
     return httpd, t, bound, resumed

@@ -261,7 +261,7 @@
             <button class="chip" data-v="5">5 次</button>
           </div>
         </div>
-        <div class="hint">每到达一次额度重置点（右上角显示的“20:20 重置”）后 <b>1 分钟</b>，立即给每个选中的对话发送一次上面的内容。设 3 就是接下来 3 个额度重置点各发一次，直到次数用完。<br>触发前 5 分钟会自动检测 Codex 连通性：连不上时只在<b>日本节点</b>中自动切换并持续检测，直到与 Codex 连通才发送。</div>
+        <div class="hint">每到达一次额度重置点（右上角显示的“20:20 重置”）后 <b>1 分钟</b>，立即给每个选中的对话发送一次上面的内容。设 3 就是接下来 3 个额度重置点各发一次，直到次数用完。<br>触发前 5 分钟会自动检测 Codex 连通性：连不上时只在<b>日本节点</b>中自动切换并持续检测，直到与 Codex 连通才发送。<br>不会中途放弃：对话被占用时自动把消息插入该对话的消息队列（占用它的会话会执行），其它异常自动退避重试，直到真正发出去（只有手动“停止”才会中止）。</div>
       </div>
 
       <div class="field" style="margin-top:14px; margin-bottom:14px">
@@ -741,11 +741,12 @@
     if (s === "stopped") return '<span class="badge b-gray">已停止</span>';
     if (s === "waiting_net") return '<span class="badge b-wait">等待网络</span>';
     if (s === "waiting_busy") return '<span class="badge b-wait">对话被占用·等待重试</span>';
+    if (s === "waiting_error") return '<span class="badge b-wait">异常·等待自动重试</span>';
     if (s === "waiting_reset" || s === "waiting_quota" || s === "waiting") return '<span class="badge b-wait">等待触发</span>';
     return '<span class="badge b-gray">' + esc(s) + "</span>";
   }
   function threadHtml(t, N, defMsg) {
-    const cd = t.target_at && (t.status === "waiting_reset" || t.status === "waiting_quota" || t.status === "waiting_busy")
+    const cd = t.target_at && (t.status === "waiting_reset" || t.status === "waiting_quota" || t.status === "waiting_busy" || t.status === "waiting_error")
       ? ' <span class="cd" data-cd="' + esc(t.target_at) + '"></span>' : "";
     const roundTxt = t.rounds_sent ? ("第 " + Math.min(t.rounds_sent, N) + "/" + N + " 次") : ("共 " + N + " 次");
     const p = (t.prompt || "").trim();

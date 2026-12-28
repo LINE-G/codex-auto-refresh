@@ -59,6 +59,16 @@ def _desktop_dir():
     return Path.home() / "Desktop"
 
 
+def _startup_dir():
+    """开机自启：当前用户「启动」文件夹（登录后自动拉起面板，自动接管未完成的任务）。"""
+    buf = ctypes.create_unicode_buffer(260)
+    # CSIDL_STARTUP = 0x07
+    ctypes.windll.shell32.SHGetFolderPathW(None, 0x07, None, 0, buf)
+    if buf.value:
+        return Path(buf.value)
+    return Path.home() / "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup"
+
+
 def _pythonw():
     exe = Path(sys.executable)
     pw = exe.with_name("pythonw.exe")
@@ -103,11 +113,11 @@ def main():
     arguments = '"%s"' % (ROOT / "desktop.py")
     icon = str(ROOT / "icon.ico")
     desc = "Codex 自动触发：预选对话，额度重置后立即自动发送"
-    places = [_desktop_dir(), ROOT]
-    for p in places:
+    places = [("桌面", _desktop_dir()), ("程序目录", ROOT), ("开机启动", _startup_dir())]
+    for label, p in places:
         lnk = p / SHORTCUT_NAME
         create_shortcut(lnk, target, arguments, str(ROOT), icon, desc)
-        print("已创建快捷方式：", lnk)
+        print("已创建快捷方式（%s）：" % label, lnk)
     return 0
 
 

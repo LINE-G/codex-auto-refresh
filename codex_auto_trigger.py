@@ -28,6 +28,7 @@ import datetime
 import json
 import os
 import random
+import re
 import socket
 import sqlite3
 import string
@@ -85,7 +86,12 @@ NET_FRESH_S = 45           # 触发时：最近 45 秒内检测通过就直接�
 NET_RETRY_SLEEP_S = 4      # 预检未通过/等待网络时的轮询间隔
 NET_CHECK_TIMEOUT_S = 4.5  # 单次连通性检测超时
 NET_CHECK_ATTEMPTS = 2     # 单次判定连续失败次数
-BUSY_RETRY_S = 45          # 对话被其它 Codex 进程占用（桌面端在跑）时，多久后重试
+BUSY_RETRY_S = 45          # 对话被其它 Codex 进程占用且队列投递也失败时，多久后重试 resume
+QUEUE_TIMEOUT_S = 25       # codex queue 投递消息超时
+ERR_RETRY_BASE_S = 60      # 其它非额度错误自动重试的基础间隔（60→120→240→300 封顶，不消耗次数）
+ERR_RETRY_MAX_S = 300
+UNKNOWN_GRACE_S = 600      # 额度接口一直不可用时，等多久就直接尝试发送（盲发兜底）
+BLIND_WINDOW_S = 5 * 3600  # 拿不到额度信息且撞限时，按 5 小时窗口估算下次重试
 # 说明：网络不通时不设放弃时间——持续检测并只在日本节点间循环切换，直到 Codex 连通才发送；要中止请手动点“停止”
 CREATE_LOCK = threading.Lock()   # 串行化“冲突检查 + 建任务 + 起引擎”，防止并发双击/AI 并发请求建出重复任务
 
@@ -690,6 +696,27 @@ def thread_view(row):
 
 
 # ============================================================ 日志判定
+def queue_thread_message(thread_id, message):
+    """把消息插入 Codex 会话的消息队列（该对话被桌面端/其它会话占用时用）。
+
+    实测 Codex 的 queue 命令只写 ~/.codex/queue_1.sqlite 的队列，不抢线程写锁；
+    占用该对话的会话（比如 Codex 桌面端）会在当前回合结束后自动消费并执行队列里的消息。
+    返回 (ok, detail, queue_id)。
+    """
+    try:
+        cmd = [codex_exe(), "queue", "--thread=" + str(thread_id), "--message=" + str(message)]
+        r = subprocess.run(cmd, capture_output=True, timeout=QUEUE_TIMEOUT_S,
+                           creationflags=0x08000000, cwd=str(ROOT))
+        out = ((r.stdout or b"").decode("utf-8", "ignore") + "\n" +
+               (r.stderr or b"").decode("utf-8", "ignore")).strip()
+        m = re.search(r"Queued message (\S+) for thread", out)
+        if r.returncode == 0 and m:
+            return True, "已插入该对话的消息队列（消息 %s）" % m.group(1), m.group(1)
+        return False, ("queue 失败(exit %s)：%s" % (r.returncode, out.replace("\n", " | ")[:200])), ""
+    except Exception as e:
+        return False, "queue 异常：%r" % (e,), ""
+
+
 def classify_log(log_p, err_p):
     """返回 (outcome, detail): outcome in completed/limited/error。
 
@@ -750,7 +777,8 @@ def decide_thread(t, cfg, usage, now_epoch):
             return {"action": "terminal", "status": "done_limited",
                     "detail": "已用完 %d 次触发；最后一次因额度上限结束" % N}
         return {"action": "terminal", "status": "done",
-                "detail": "已完成，共触发 %d 次" % t.get("rounds_sent")}
+                "detail": "已完成，共触发 %d 次%s" % (
+                    t.get("rounds_sent"), "（最后一次通过消息队列投递到占用会话）" if le == "queued" else "")}
 
     # 上一轮没发出去：对话被其它 Codex 进程占用（通常是 Codex 桌面端正在手动运行该对话）。
     # 不消耗触发次数，也不依赖额度接口；每隔 BUSY_RETRY_S 秒重试，直到成功发出。
@@ -766,6 +794,23 @@ def decide_thread(t, cfg, usage, now_epoch):
         return {"action": "wait", "target": now_epoch + BUSY_RETRY_S, "target_kind": "busy",
                 "detail": "对话正被其它 Codex 进程占用（如桌面端正在运行该对话），%d 秒后自动重试（不消耗触发次数）" % BUSY_RETRY_S}
 
+    # 上一轮异常（非额度原因）：不让任务停，退避后自动重试（不消耗触发次数）
+    if t.get("last_exit") == "error":
+        e_tgt = t.get("target_epoch")
+        e_kind = t.get("target_kind")
+        if e_kind == "error_retry" and e_tgt:
+            if now_epoch >= e_tgt:
+                return {"action": "fire"}
+            return {"action": "wait", "target": e_tgt, "target_kind": "error_retry",
+                    "detail": "上一轮异常（%s），%s 自动重试发送（第 %s 次）" % (
+                        (t.get("last_detail") or "未知错误")[:60], fmt_hms(e_tgt),
+                        int(t.get("error_retries") or 0))}
+        n = max(1, int(t.get("error_retries") or 0))
+        delay = min(ERR_RETRY_MAX_S, ERR_RETRY_BASE_S * (2 ** min(3, n - 1)))
+        return {"action": "wait", "target": now_epoch + delay, "target_kind": "error_retry",
+                "detail": "上一轮异常（非额度原因）：%s；%d 秒后自动重试（不消耗触发次数）" % (
+                    (t.get("last_detail") or "未知错误")[:80], delay)}
+
     # ---------- 还没到触发次数
     tgt = t.get("target_epoch")
     kind = t.get("target_kind")
@@ -778,6 +823,21 @@ def decide_thread(t, cfg, usage, now_epoch):
                 return {"action": "fire"}
             return {"action": "wait", "target": tgt, "target_kind": kind,
                     "detail": "额度接口暂不可用（网络/代理不稳），仍将在 %s 触发" % fmt_hms(tgt)}
+        # 盲发兜底：接口一直拿不到额度，也不能永远不触发
+        if t.get("last_exit") == "limited":
+            base = float(t.get("finished_epoch") or now_epoch)
+            fire_at = base + BLIND_WINDOW_S + RESET_BUFFER_S
+            if now_epoch >= fire_at:
+                return {"action": "fire"}
+            return {"action": "wait", "target": fire_at, "target_kind": "reset",
+                    "detail": "撞到额度上限但额度接口不可用；按 5 小时窗口估算，%s 再试" % fmt_hms(fire_at)}
+        us = t.get("unknown_since")
+        if us and now_epoch - float(us) >= UNKNOWN_GRACE_S:
+            return {"action": "fire"}
+        if us:
+            return {"action": "wait", "target": None, "target_kind": None,
+                    "detail": "额度接口暂不可用，已等待 %d 秒；持续 %d 分钟仍拿不到额度就直接尝试发送" % (
+                        max(0, int(now_epoch - float(us))), UNKNOWN_GRACE_S // 60)}
         return {"action": "wait", "target": None, "target_kind": None,
                 "detail": "额度接口暂不可用，稍后自动重试"}
 
@@ -833,11 +893,6 @@ def decide_thread(t, cfg, usage, now_epoch):
         return {"action": "fire"}
 
     prev = t.get("last_exit")
-
-    # 上一轮异常：不自动重试
-    if prev == "error":
-        return {"action": "terminal", "status": "error",
-                "detail": t.get("last_detail") or "运行异常（非额度原因）"}
 
     # 上一轮撞限：等到重置点后 1 分钟续发（即使接口提前恢复可用，也等到点再发）
     if prev == "limited":
@@ -1192,9 +1247,13 @@ def _engine_main(job_id):
                         outcome = t.pop("dry_outcome", "completed") or "completed"
                         t.pop("dry_until", None)
                         t["finished_at"] = ts()
+                        t["finished_epoch"] = time.time()
                         t["last_exit"] = outcome
                         t["last_detail"] = {"completed": "演练：正常完成", "limited": "演练：撞限",
                                             "error": "演练：异常"}.get(outcome, outcome)
+                        if outcome == "limited" and not job.get("usage"):
+                            # 额度接口不可用时的盲发撞限：不消耗次数
+                            t["rounds_sent"] = max(0, int(t.get("rounds_sent") or 0) - 1)
                         lvl = "info" if outcome == "completed" else "warn"
                         add_event(job, lvl, "%s 第 %s 轮结束：%s" % (
                             t["short"], t.get("round"),
@@ -1206,18 +1265,41 @@ def _engine_main(job_id):
                     outcome, detail = classify_log(t["log"], t["err"])
                     t["pid"] = None
                     t["finished_at"] = ts()
-                    t["last_exit"] = outcome
+                    t["finished_epoch"] = time.time()
                     t["last_detail"] = detail
                     if outcome == "busy":
-                        # 对话被其它 Codex 进程占用（桌面端正在跑）：消息没发出去，不算一次触发
-                        t["rounds_sent"] = max(0, int(t.get("rounds_sent") or 0) - 1)
-                        t["busy_retries"] = int(t.get("busy_retries") or 0) + 1
-                    lvl = "info" if outcome == "completed" else "warn"
-                    add_event(job, lvl, "%s 第 %s 轮结束：%s" % (
-                        t["short"], t.get("round"),
-                        {"completed": "正常完成", "limited": "撞到额度上限",
-                         "busy": "对话被其它 Codex 进程占用（桌面端正在运行？消息未发出，不消耗次数，稍后自动重试）",
-                         "error": "异常（非额度原因）"}.get(outcome, outcome)))
+                        # 对话被其它 Codex 会话占用（如桌面端正在运行它）：直接把消息插进该对话的消息队列，
+                        # 占用它的会话会在当前回合结束后自动消费并执行这条消息。
+                        prompt = t.get("prompt") or job["config"].get("message") or DEFAULT_MESSAGE
+                        q_ok, q_detail, qid = queue_thread_message(tid, prompt)
+                        if q_ok:
+                            t["last_exit"] = "queued"
+                            t["queue_id"] = qid
+                            t["queued_at"] = ts()
+                            t["error_retries"] = 0
+                            t["busy_retries"] = 0
+                            add_event(job, "info", "%s 正被其它 Codex 进程占用（桌面端在运行）→ 已把本条消息插入该对话的消息队列 %s，占用它的会话会自动执行" % (t["short"], qid))
+                        else:
+                            t["last_exit"] = "busy"
+                            t["rounds_sent"] = max(0, int(t.get("rounds_sent") or 0) - 1)
+                            t["busy_retries"] = int(t.get("busy_retries") or 0) + 1
+                            add_event(job, "warn", "%s 第 %s 轮结束：对话被其它 Codex 进程占用，队列投递也失败（%s）；不消耗次数，稍后自动重试" % (t["short"], t.get("round"), q_detail))
+                    else:
+                        t["last_exit"] = outcome
+                        if outcome == "error":
+                            # 任何非额度错误都不再让任务停下：不算一次触发，按退避间隔自动重试
+                            t["rounds_sent"] = max(0, int(t.get("rounds_sent") or 0) - 1)
+                            t["error_retries"] = int(t.get("error_retries") or 0) + 1
+                        else:
+                            t["error_retries"] = 0
+                            if outcome == "limited" and not job.get("usage"):
+                                # 额度接口不可用时的盲发撞限：不消耗次数，之后按 5 小时窗口估算再试
+                                t["rounds_sent"] = max(0, int(t.get("rounds_sent") or 0) - 1)
+                        lvl = "info" if outcome == "completed" else "warn"
+                        add_event(job, lvl, "%s 第 %s 轮结束：%s" % (
+                            t["short"], t.get("round"),
+                            {"completed": "正常完成", "limited": "撞到额度上限",
+                             "error": "异常（非额度原因，不消耗次数，稍后自动重试）"}.get(outcome, outcome)))
                     changed = True
 
             # ---------- 查询额度
@@ -1233,6 +1315,14 @@ def _engine_main(job_id):
             earliest_trigger = None      # 真正要发送的触发时刻（用于提前 5 分钟预检）
             now = time.time()
             for tid, t in job["threads"].items():
+                # 记录“额度接口不可用”的起始时刻（用于盲发兜底）；恢复后清空
+                if usage is None:
+                    if t.get("status") not in TERMINAL and not t.get("pid") and t.get("dry_until") is None:
+                        if not t.get("unknown_since"):
+                            t["unknown_since"] = now
+                else:
+                    if t.get("unknown_since"):
+                        t["unknown_since"] = None
                 res = decide_thread(t, job["config"], usage, now)
                 act = res["action"]
                 if act == "skip":
@@ -1281,6 +1371,7 @@ def _engine_main(job_id):
                 t["target_at"] = epoch_to_iso(tgt) if tgt else None
                 t["detail"] = res.get("detail") or "等待中"
                 new_status = ("waiting_busy" if kind == "busy"
+                              else "waiting_error" if kind == "error_retry"
                               else "waiting_reset" if kind in ("window", "reset", "retry")
                               else "waiting_quota")
                 if t.get("status") != new_status:
